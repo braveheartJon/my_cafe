@@ -1,20 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { api, type Menu, type MenuOption, type Order, type OrderSummary } from './api/client'
 import './App.css'
-
-type Option = {
-  id: 'shot' | 'syrup'
-  label: string
-  price: number
-}
-
-type Menu = {
-  id: string
-  name: string
-  price: number
-  description: string
-  imageUrl: string
-  options: Option[]
-}
 
 type CartItem = {
   id: string
@@ -22,127 +8,136 @@ type CartItem = {
   name: string
   quantity: number
   unitPrice: number
-  options: Option[]
+  options: MenuOption[]
 }
 
 type Screen = 'order' | 'admin'
-type OrderStatus = '주문 접수' | '제조 중' | '제조 완료'
-
-type Order = {
-  id: number
-  createdAt: string
-  menuText: string
-  amount: number
-  status: OrderStatus
-}
-
-const menus: Menu[] = [
-  {
-    id: 'americano-ice',
-    name: '아메리카노(ICE)',
-    price: 4000,
-    description: '시원하고 깔끔한 맛의 기본 커피',
-    imageUrl:
-      'https://images.pexels.com/photos/2615323/pexels-photo-2615323.jpeg?auto=compress&cs=tinysrgb&w=900',
-    options: [
-      { id: 'shot', label: '샷 추가', price: 500 },
-      { id: 'syrup', label: '시럽 추가', price: 0 },
-    ],
-  },
-  {
-    id: 'americano-hot',
-    name: '아메리카노(HOT)',
-    price: 4000,
-    description: '따뜻하고 깊은 향의 아메리카노',
-    imageUrl:
-      'https://images.pexels.com/photos/312418/pexels-photo-312418.jpeg?auto=compress&cs=tinysrgb&w=900',
-    options: [
-      { id: 'shot', label: '샷 추가', price: 500 },
-      { id: 'syrup', label: '시럽 추가', price: 0 },
-    ],
-  },
-  {
-    id: 'latte',
-    name: '카페라떼',
-    price: 5000,
-    description: '부드러운 우유 거품이 어우러진 커피',
-    imageUrl:
-      'https://images.pexels.com/photos/302899/pexels-photo-302899.jpeg?auto=compress&cs=tinysrgb&w=900',
-    options: [
-      { id: 'shot', label: '샷 추가', price: 500 },
-      { id: 'syrup', label: '시럽 추가', price: 0 },
-    ],
-  },
-]
 
 const formatPrice = (price: number): string => `${price.toLocaleString('ko-KR')}원`
-const formatDate = (date: Date): string => {
-  const month = date.getMonth() + 1
-  const day = date.getDate()
-  const hour = date.getHours().toString().padStart(2, '0')
-  const minute = date.getMinutes().toString().padStart(2, '0')
-  return `${month}월 ${day}일 ${hour}:${minute}`
-}
 
 function App() {
   const [screen, setScreen] = useState<Screen>('order')
-  const [selectedOptions, setSelectedOptions] = useState<Record<string, Option['id'][]>>({})
+  const [menus, setMenus] = useState<Menu[]>([])
+  const [selectedOptions, setSelectedOptions] = useState<Record<string, string[]>>({})
+  const [menuQuantities, setMenuQuantities] = useState<Record<string, number>>({})
   const [cartItems, setCartItems] = useState<CartItem[]>([])
-  const [stock, setStock] = useState<Record<string, number>>({
-    'americano-ice': 10,
-    'americano-hot': 10,
-    latte: 10,
-  })
-  const [orders, setOrders] = useState<Order[]>([
-    {
-      id: 1,
-      createdAt: '7월 31일 13:00',
-      menuText: '아메리카노(ICE) x 1',
-      amount: 4000,
-      status: '주문 접수',
-    },
-  ])
+  const [stock, setStock] = useState<Record<string, number>>({})
+  const [orders, setOrders] = useState<Order[]>([])
+  const [summary, setSummary] = useState<OrderSummary>({ total: 0, received: 0, making: 0, done: 0 })
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
 
-  const toggleOption = (menuId: string, optionId: Option['id']) => {
+  const loadMenus = useCallback(async () => {
+    const data = await api.getMenus()
+    setMenus(data)
+    setStock(Object.fromEntries(data.map((m) => [m.id, m.stock ?? 0])))
+  }, [])
+
+  const loadAdminData = useCallback(async () => {
+    const [ordersData, summaryData, stocksData] = await Promise.all([
+      api.getOrders(),
+      api.getOrderSummary(),
+      api.getStocks(),
+    ])
+    setOrders(ordersData)
+    setSummary(summaryData)
+    setStock(Object.fromEntries(stocksData.map((s) => [s.menuId, s.quantity])))
+  }, [])
+
+  const refresh = useCallback(async () => {
+    setError(null)
+    setLoading(true)
+    try {
+      await loadMenus()
+      if (screen === 'admin') {
+        await loadAdminData()
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '데이터를 불러오지 못했습니다.')
+    } finally {
+      setLoading(false)
+    }
+  }, [loadMenus, loadAdminData, screen])
+
+  useEffect(() => {
+    refresh()
+  }, [refresh])
+
+  useEffect(() => {
+    if (screen !== 'admin' || loading) return
+    loadAdminData().catch((err) => {
+      setError(err instanceof Error ? err.message : '관리자 데이터를 불러오지 못했습니다.')
+    })
+  }, [screen, loadAdminData, loading])
+
+  const getMenuQuantity = (menuId: string) => menuQuantities[menuId] ?? 1
+
+  const setMenuQuantity = (menuId: string, quantity: number, maxStock: number) => {
+    const max = Math.max(maxStock, 1)
+    const next = Math.min(Math.max(quantity, 1), max)
+    setMenuQuantities((prev) => ({ ...prev, [menuId]: next }))
+  }
+
+  const toggleOption = (menuId: string, optionId: string) => {
     setSelectedOptions((prev) => {
       const current = prev[menuId] ?? []
       const next = current.includes(optionId)
         ? current.filter((id) => id !== optionId)
         : [...current, optionId]
-
-      return {
-        ...prev,
-        [menuId]: next,
-      }
+      return { ...prev, [menuId]: next }
     })
   }
 
   const addToCart = (menu: Menu) => {
+    const available = getAvailableForMenu(menu.id)
+    const qty = getMenuQuantity(menu.id)
+
+    if (available < qty) {
+      setError(`재고가 부족합니다. (담을 수 있는 수량: ${available}개)`)
+      return
+    }
+
     const optionIds = selectedOptions[menu.id] ?? []
     const options = menu.options.filter((option) => optionIds.includes(option.id))
     const unitPrice = menu.price + options.reduce((sum, option) => sum + option.price, 0)
     const key = `${menu.id}:${optionIds.slice().sort().join(',')}`
 
+    setError(null)
     setCartItems((prev) => {
       const existing = prev.find((item) => item.id === key)
       if (existing) {
+        const newQty = existing.quantity + qty
+        const totalStock = stock[menu.id] ?? menu.stock ?? 0
+        const otherInCart =
+          (cartQtyByMenu[menu.id] ?? 0) - existing.quantity
+        if (otherInCart + newQty > totalStock) {
+          setError(`장바구니 수량이 재고를 초과합니다. (담을 수 있는 수량: ${available}개)`)
+          return prev
+        }
         return prev.map((item) =>
-          item.id === key ? { ...item, quantity: item.quantity + 1 } : item,
+          item.id === key ? { ...item, quantity: newQty } : item,
         )
       }
-
       return [
         ...prev,
-        {
-          id: key,
-          menuId: menu.id,
-          name: menu.name,
-          quantity: 1,
-          unitPrice,
-          options,
-        },
+        { id: key, menuId: menu.id, name: menu.name, quantity: qty, unitPrice, options },
       ]
     })
+    setMenuQuantities((prev) => ({ ...prev, [menu.id]: 1 }))
+  }
+
+  const cartQtyByMenu = useMemo(() => {
+    const map: Record<string, number> = {}
+    for (const item of cartItems) {
+      map[item.menuId] = (map[item.menuId] ?? 0) + item.quantity
+    }
+    return map
+  }, [cartItems])
+
+  const getAvailableForMenu = (menuId: string) => {
+    const total = stock[menuId] ?? menus.find((m) => m.id === menuId)?.stock ?? 0
+    const inCart = cartQtyByMenu[menuId] ?? 0
+    return Math.max(total - inCart, 0)
   }
 
   const totalPrice = useMemo(
@@ -150,57 +145,70 @@ function App() {
     [cartItems],
   )
 
-  const placeOrder = () => {
+  const placeOrder = async () => {
     if (cartItems.length === 0) return
-
-    const menuText = cartItems
-      .map((item) => {
-        const optionText =
-          item.options.length > 0 ? `(${item.options.map((option) => option.label).join(', ')})` : ''
-        return `${item.name}${optionText} x ${item.quantity}`
-      })
-      .join(', ')
-
-    const newOrder: Order = {
-      id: Date.now(),
-      createdAt: formatDate(new Date()),
-      menuText,
-      amount: totalPrice,
-      status: '주문 접수',
+    try {
+      setError(null)
+      await api.createOrder(
+        cartItems.map((item) => ({
+          menuId: item.menuId,
+          quantity: item.quantity,
+          optionIds: item.options.map((o) => o.id),
+        })),
+      )
+      setCartItems([])
+      setScreen('admin')
+      await Promise.all([loadMenus(), loadAdminData()])
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '주문에 실패했습니다.')
     }
-
-    setOrders((prev) => [newOrder, ...prev])
-    setCartItems([])
-    setScreen('admin')
   }
 
-  const updateStock = (menuId: string, diff: number) => {
-    setStock((prev) => ({
-      ...prev,
-      [menuId]: Math.max((prev[menuId] ?? 0) + diff, 0),
-    }))
+  const updateStock = async (menuId: string, diff: number) => {
+    try {
+      setError(null)
+      const updated = await api.updateStock(menuId, diff)
+      setStock((prev) => ({ ...prev, [menuId]: updated.quantity }))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '재고 수정에 실패했습니다.')
+    }
   }
 
-  const cycleOrderStatus = (orderId: number) => {
-    setOrders((prev) =>
-      prev.map((order) => {
-        if (order.id !== orderId) return order
-        if (order.status === '주문 접수') return { ...order, status: '제조 중' }
-        if (order.status === '제조 중') return { ...order, status: '제조 완료' }
-        return order
-      }),
+  const cycleOrderStatus = async (orderId: number) => {
+    try {
+      setError(null)
+      const updated = await api.advanceOrderStatus(orderId)
+      setOrders((prev) => prev.map((o) => (o.id === orderId ? updated : o)))
+      const summaryData = await api.getOrderSummary()
+      setSummary(summaryData)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '주문 상태 변경에 실패했습니다.')
+    }
+  }
+
+  if (loading) {
+    return (
+      <main className="order-page">
+        <p className="app-message">로딩 중...</p>
+      </main>
     )
   }
 
-  const statusCounts = useMemo(
-    () => ({
-      total: orders.length,
-      received: orders.filter((order) => order.status === '주문 접수').length,
-      making: orders.filter((order) => order.status === '제조 중').length,
-      done: orders.filter((order) => order.status === '제조 완료').length,
-    }),
-    [orders],
-  )
+  if (error && menus.length === 0) {
+    return (
+      <main className="order-page">
+        <p className="app-message app-error">{error}</p>
+        <p className="app-message">
+          백엔드: <code>cd server</code> 후 <code>npm run dev</code> (포트 3001)
+          <br />
+          한 번에 실행: 루트에서 <code>npm run dev:all</code>
+        </p>
+        <button type="button" className="retry-button" onClick={() => refresh()}>
+          다시 시도
+        </button>
+      </main>
+    )
+  }
 
   return (
     <main className="order-page">
@@ -224,11 +232,17 @@ function App() {
         </nav>
       </header>
 
+      {error && <p className="app-message app-error">{error}</p>}
+
       {screen === 'order' ? (
         <>
           <section className="menu-grid" aria-label="커피 메뉴">
             {menus.map((menu) => {
               const checkedOptions = selectedOptions[menu.id] ?? []
+              const totalStock = stock[menu.id] ?? menu.stock ?? 0
+              const available = getAvailableForMenu(menu.id)
+              const qty = Math.min(getMenuQuantity(menu.id), Math.max(available, 1))
+              const canAdd = available >= qty && available > 0
 
               return (
                 <article key={menu.id} className="menu-card">
@@ -238,6 +252,32 @@ function App() {
                   <h2>{menu.name}</h2>
                   <p className="price">{formatPrice(menu.price)}</p>
                   <p className="description">{menu.description}</p>
+                  <p className="menu-stock">
+                    재고 {totalStock}개{available < totalStock ? ` (담기 가능 ${available}개)` : ''}
+                  </p>
+
+                  <div className="quantity-row">
+                    <span className="quantity-label">수량</span>
+                    <div className="quantity-controls">
+                      <button
+                        type="button"
+                        aria-label="수량 감소"
+                        disabled={qty <= 1}
+                        onClick={() => setMenuQuantity(menu.id, qty - 1, available)}
+                      >
+                        -
+                      </button>
+                      <span className="quantity-value">{qty}</span>
+                      <button
+                        type="button"
+                        aria-label="수량 증가"
+                        disabled={qty >= available}
+                        onClick={() => setMenuQuantity(menu.id, qty + 1, available)}
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
 
                   <ul className="option-list">
                     {menu.options.map((option) => (
@@ -256,8 +296,13 @@ function App() {
                     ))}
                   </ul>
 
-                  <button type="button" className="add-button" onClick={() => addToCart(menu)}>
-                    담기
+                  <button
+                    type="button"
+                    className="add-button"
+                    disabled={!canAdd}
+                    onClick={() => addToCart(menu)}
+                  >
+                    {available === 0 ? '품절' : '담기'}
                   </button>
                 </article>
               )
@@ -303,8 +348,8 @@ function App() {
           <article className="admin-box">
             <h2>관리자 대시보드</h2>
             <p className="admin-summary">
-              총 주문 {statusCounts.total} / 주문 접수 {statusCounts.received} / 제조 중 {statusCounts.making} /
-              제조 완료 {statusCounts.done}
+              총 주문 {summary.total} / 주문 접수 {summary.received} / 제조 중 {summary.making} / 제조 완료{' '}
+              {summary.done}
             </p>
           </article>
 
@@ -331,6 +376,7 @@ function App() {
           <article className="admin-box">
             <h2>주문 현황</h2>
             <ul className="order-status-list">
+              {orders.length === 0 && <li className="cart-empty">주문이 없습니다.</li>}
               {orders.map((order) => (
                 <li key={order.id} className="order-status-item">
                   <span className="order-time">{order.createdAt}</span>
