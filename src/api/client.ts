@@ -1,4 +1,15 @@
-const API_BASE = import.meta.env.VITE_API_BASE ?? '/api'
+function getApiBase(): string {
+  if (import.meta.env.VITE_API_BASE) {
+    return import.meta.env.VITE_API_BASE.replace(/\/$/, '')
+  }
+  const apiUrl = import.meta.env.VITE_API_URL
+  if (apiUrl) {
+    return `${apiUrl.replace(/\/$/, '')}/api`
+  }
+  return '/api'
+}
+
+const API_BASE = getApiBase()
 
 export type ApiError = Error & { isNetworkError?: boolean }
 

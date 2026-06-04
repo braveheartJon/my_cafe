@@ -204,5 +204,6 @@ npm run preview
 ## 10. 참고 문서
 
 - [backend_PRD.md](backend_PRD.md) — REST API, 스키마, 에러 코드, 주문·재고 로직
+- [render-deploy.md](render-deploy.md) — Render 클라우드 배포 단계별 가이드
 - [order.png](order.png) — 주문 화면 와이어프레임
 - [admin.png](admin.png) — 관리자 화면 와이어프레임

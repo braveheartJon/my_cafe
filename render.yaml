@@ -1,0 +1,38 @@
+# Render Blueprint — COZY my_cafe
+# 적용: Render 대시보드 → New → Blueprint → 이 저장소 연결
+
+databases:
+  - name: my-cafe-db
+    plan: free
+    databaseName: my_cafe
+
+services:
+  # 백엔드 API (Express + PostgreSQL)
+  - type: web
+    name: my-cafe-api
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: NPM_CONFIG_PRODUCTION=false npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: my-cafe-db
+          property: connectionString
+
+  # 프론트엔드 (Vite React)
+  - type: web
+    name: my-cafe
+    runtime: static
+    buildCommand: npm install && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_API_URL
+        fromService:
+          type: web
+          name: my-cafe-api
+          envVarKey: RENDER_EXTERNAL_URL
